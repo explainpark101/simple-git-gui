@@ -6365,7 +6365,7 @@ dependencies = [
 
 [[package]]
 name = "sgg"
-version = "1.7.2"
+version = "1.7.3"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -6386,7 +6386,7 @@ dependencies = [
 
 [[package]]
 name = "sgg-core"
-version = "1.7.2"
+version = "1.7.3"
 dependencies = [
  "anyhow",
  "git2",

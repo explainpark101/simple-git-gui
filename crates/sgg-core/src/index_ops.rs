@@ -8,20 +8,43 @@ use crate::state::RepoState;
 
 impl RepoState {
     pub fn stage_paths(&self, paths: &[&str]) -> Result<(), RepoError> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+
         let mut index = self.repo.index()?;
+        let mut to_add: Vec<&str> = Vec::new();
         for path in paths {
             let p = Path::new(path);
+            // Missing worktree paths: stage deletion (same as `git add` on a
+            // deleted tracked file). Keep remove_path so we do not depend on
+            // add_all's workdir walk noticing every deletion.
             if !self.root.join(p).exists() {
                 index.remove_path(p)?;
             } else {
-                index.add_path(p)?;
+                to_add.push(*path);
             }
         }
+
+        if !to_add.is_empty() {
+            // Batch add: FORCE matches `add_path` (ignore gitignore);
+            // DISABLE_PATHSPEC_MATCH treats each entry as a literal path.
+            index.add_all(
+                to_add.iter(),
+                IndexAddOption::FORCE | IndexAddOption::DISABLE_PATHSPEC_MATCH,
+                None,
+            )?;
+        }
+
         index.write()?;
         Ok(())
     }
 
     pub fn unstage_paths(&self, paths: &[&str]) -> Result<(), RepoError> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+
         match self.repo.head() {
             Ok(head) => {
                 let obj = head.peel(git2::ObjectType::Commit)?;

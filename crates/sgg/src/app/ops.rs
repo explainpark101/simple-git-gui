@@ -224,94 +224,65 @@ impl AppView {
         cx.notify();
     }
 
-    pub(super) fn stage_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn stage_selected(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let paths: Vec<String> = self.selected.iter().cloned().collect();
         if paths.is_empty() {
             self.set_error(self.t().select_files_first.into(), cx);
             return;
         }
-        self.run_busy(BusyKind::Stage, window, cx, move |this, _, cx| {
+        self.begin_index_task(BusyKind::Stage, cx, move |repo| {
             let refs: Vec<&str> = paths.iter().map(|s| s.as_str()).collect();
-            match this.with_repo(|repo| repo.stage_paths(&refs)) {
-                Ok(()) => {
-                    this.error = None;
-                    this.reload(cx);
-                }
-                Err(err) => this.set_error(err, cx),
-            }
+            repo.stage_paths(&refs).map_err(|e| e.to_string())
         });
     }
 
-    pub(super) fn unstage_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn unstage_selected(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let paths: Vec<String> = self.selected.iter().cloned().collect();
         if paths.is_empty() {
             self.set_error(self.t().select_files_first.into(), cx);
             return;
         }
-        self.run_busy(BusyKind::Unstage, window, cx, move |this, _, cx| {
+        self.begin_index_task(BusyKind::Unstage, cx, move |repo| {
             let refs: Vec<&str> = paths.iter().map(|s| s.as_str()).collect();
-            match this.with_repo(|repo| repo.unstage_paths(&refs)) {
-                Ok(()) => {
-                    this.error = None;
-                    this.reload(cx);
-                }
-                Err(err) => this.set_error(err, cx),
-            }
+            repo.unstage_paths(&refs).map_err(|e| e.to_string())
         });
     }
 
-    pub(super) fn stage_one(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_busy(BusyKind::Stage, window, cx, move |this, _, cx| {
-            match this.with_repo(|repo| repo.stage_paths(&[path.as_str()])) {
-                Ok(()) => {
-                    this.error = None;
-                    this.reload(cx);
-                }
-                Err(err) => this.set_error(err, cx),
-            }
+    pub(super) fn stage_one(&mut self, path: String, _window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_index_task(BusyKind::Stage, cx, move |repo| {
+            repo.stage_paths(&[path.as_str()])
+                .map_err(|e| e.to_string())
         });
     }
 
-    pub(super) fn unstage_one(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_busy(BusyKind::Unstage, window, cx, move |this, _, cx| {
-            match this.with_repo(|repo| repo.unstage_paths(&[path.as_str()])) {
-                Ok(()) => {
-                    this.error = None;
-                    this.reload(cx);
-                }
-                Err(err) => this.set_error(err, cx),
-            }
+    pub(super) fn unstage_one(
+        &mut self,
+        path: String,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_index_task(BusyKind::Unstage, cx, move |repo| {
+            repo.unstage_paths(&[path.as_str()])
+                .map_err(|e| e.to_string())
         });
     }
 
-    pub(super) fn stage_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_busy(BusyKind::StageAll, window, cx, |this, _, cx| {
-            match this.with_repo(|repo| repo.stage_all()) {
-                Ok(()) => {
-                    this.error = None;
-                    this.reload(cx);
-                }
-                Err(err) => this.set_error(err, cx),
-            }
+    pub(super) fn stage_all(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_index_task(BusyKind::StageAll, cx, |repo| {
+            repo.stage_all().map_err(|e| e.to_string())
         });
     }
 
     /// Stage every untracked path currently listed in the snapshot.
-    pub(super) fn stage_all_untracked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn stage_all_untracked(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let paths = self.paths_with_kind(sgg_core::ChangeKind::Untracked);
         if paths.is_empty() {
             self.set_error(self.t().select_files_first.into(), cx);
             return;
         }
-        self.run_busy(BusyKind::StageAll, window, cx, move |this, _, cx| {
+        self.begin_index_task(BusyKind::StageAll, cx, move |repo| {
             let refs: Vec<&str> = paths.iter().map(|s| s.as_str()).collect();
-            match this.with_repo(|repo| repo.stage_paths(&refs)) {
-                Ok(()) => {
-                    this.error = None;
-                    this.reload(cx);
-                }
-                Err(err) => this.set_error(err, cx),
-            }
+            repo.stage_paths(&refs).map_err(|e| e.to_string())
         });
     }
 
@@ -328,16 +299,36 @@ impl AppView {
             .unwrap_or_default()
     }
 
-    pub(super) fn unstage_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_busy(BusyKind::UnstageAll, window, cx, |this, _, cx| {
-            match this.with_repo(|repo| repo.unstage_all()) {
-                Ok(()) => {
-                    this.error = None;
-                    this.reload(cx);
-                }
-                Err(err) => this.set_error(err, cx),
-            }
+    pub(super) fn unstage_all(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_index_task(BusyKind::UnstageAll, cx, |repo| {
+            repo.unstage_all().map_err(|e| e.to_string())
         });
+    }
+
+    /// Run index work (stage/unstage) off the UI thread.
+    ///
+    /// Large `git add` batches used to freeze the app because [`Self::run_busy`]
+    /// executes on the main thread after the spinner paint.
+    fn begin_index_task(
+        &mut self,
+        kind: BusyKind,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&sgg_core::RepoState) -> Result<(), String> + Send + 'static,
+    ) {
+        let _ = self.begin_network_task(
+            kind,
+            cx,
+            move |root| {
+                let repo =
+                    sgg_core::RepoState::open_nearest(&root).map_err(|e| e.to_string())?;
+                work(&repo)?;
+                Ok(String::new())
+            },
+            |this, _, cx| {
+                this.error = None;
+                this.reload(cx);
+            },
+        );
     }
 
     pub(super) fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -388,7 +379,8 @@ impl AppView {
         );
     }
 
-    /// Start a network git CLI op off the UI thread. Returns false if already busy.
+    /// Start a git op off the UI thread (network CLI or heavy index work).
+    /// Returns false if already busy.
     fn begin_network_task(
         &mut self,
         kind: BusyKind,
