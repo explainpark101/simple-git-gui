@@ -35,6 +35,8 @@ impl Render for AppView {
         let sidebar_collapsed = self.sidebar_collapsed;
         let terminal_visible = self.terminal.visible;
 
+        let ui_font_pref = self.ui_font_family.trim().to_string();
+
         div()
             .id("sgg-root")
             .flex()
@@ -45,6 +47,10 @@ impl Render for AppView {
             .tab_index(0)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            // Theme only stores a single family; attach Hangul/emoji fallbacks here.
+            .when(!ui_font_pref.is_empty(), |this| {
+                this.font(crate::app::ui_font::ui_font(&ui_font_pref))
+            })
             .on_action(cx.listener(|this, _: &HistoryBack, window, cx| {
                 this.history_back(window, cx);
             }))

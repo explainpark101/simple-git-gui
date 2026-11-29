@@ -25,6 +25,7 @@ mod sort;
 mod t3_bridge;
 mod terminal;
 mod terminal_shell;
+mod ui_font;
 pub(crate) mod update;
 mod view;
 mod widgets;
@@ -66,6 +67,9 @@ pub fn run(start: Option<PathBuf>) {
         .with_assets(assets::AllAssets)
         .run(move |cx| {
             init(cx);
+            // Cmap-trimmed Paperlogy so empty Hangul syllables fall back to
+            // system Korean fonts (paperlogy-glyph-fallback / unicode-range).
+            ui_font::register_bundled_fonts(cx);
             Theme::set_scrollbar_mode(ScrollbarMode::Always, cx);
 
             cx.bind_keys([

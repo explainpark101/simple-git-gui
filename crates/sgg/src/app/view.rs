@@ -2726,7 +2726,8 @@ impl AppView {
         if family.is_empty() {
             return;
         }
-        let family = SharedString::from(family.to_string());
+        // Paperlogy* → bundled "Paperlogy SGG" (empty Hangul cmap trimmed).
+        let family = super::ui_font::resolve_ui_font_family(family);
         Theme::update(cx, |theme| {
             theme.font_family = family;
         });

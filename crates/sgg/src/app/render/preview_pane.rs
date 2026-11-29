@@ -109,6 +109,7 @@ pub fn render(
                         Tab::new()
                             .label(label)
                             .selected(idx == selected_tab)
+                            .cursor_pointer()
                             .on_mouse_down(
                                 MouseButton::Middle,
                                 {

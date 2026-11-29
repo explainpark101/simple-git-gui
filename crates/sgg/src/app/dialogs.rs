@@ -1,5 +1,6 @@
 //! Confirm dialogs with pointer cursors on footer buttons.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -9,7 +10,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex};
 use gpui_kit::*;
 
 use super::busy::BusyKind;
@@ -386,9 +387,14 @@ pub fn open_recent_projects_picker(window: &mut Window, cx: &mut Context<AppView
     let empty_label = t.recent_projects_picker_empty;
     let hint = t.recent_projects_picker_hint;
     let state = cx.new(|cx| CommandState::new(window, cx));
+    // open_dialog may rebuild; focusing every pass steals input focus and can
+    // churn with Command remeasure into a crash loop on the welcome screen.
+    let initial_focus = Cell::new(true);
 
     window.open_dialog(cx, move |dialog, window, cx| {
-        state.update(cx, |state, cx| state.focus(window, cx));
+        if initial_focus.replace(false) {
+            state.update(cx, |state, cx| state.focus(window, cx));
+        }
 
         let state = state.clone();
         let view = view.clone();
@@ -409,6 +415,8 @@ pub fn open_recent_projects_picker(window: &mut Window, cx: &mut Context<AppView
                 let trimmed = query.trim().to_string();
                 let has_typed_path = !trimmed.is_empty();
 
+                // Prefer stock label/icon rows: CommandItem::child never
+                // same_layout, so rebuilds would remeasure every recent path.
                 let mut items: Vec<CommandItem> = paths
                     .iter()
                     .map(|path| recent_picker_item(path))
@@ -507,54 +515,13 @@ fn recent_picker_item(path: &str) -> CommandItem {
     let name = Path::new(path)
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or(path)
-        .to_string();
-    let path_owned = path.to_string();
-    let name_for_row = name.clone();
-    let path_for_row = path_owned.clone();
+        .unwrap_or(path);
+    let label = format!("{name}  —  {path}");
 
     CommandItem::new()
-        .label(name)
-        .keywords([path_owned])
-        .child(move |_, cx| {
-            h_flex()
-                .flex_1()
-                .gap_2()
-                .items_center()
-                .min_w_0()
-                .child(
-                    Icon::new(AssetIcon::Folder)
-                        .small()
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .min_w_0()
-                        .flex_1()
-                        .child(
-                            div()
-                                .text_sm()
-                                .line_height(relative(1.35))
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .child(name_for_row.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .line_height(relative(1.35))
-                                .text_color(cx.theme().muted_foreground)
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .child(path_for_row.clone()),
-                        ),
-                )
-        })
+        .label(label)
+        .keywords([path.to_string(), name.to_string()])
+        .icon(AssetIcon::Folder)
 }
 
 fn expand_typed_repo_path(raw: &str) -> PathBuf {
