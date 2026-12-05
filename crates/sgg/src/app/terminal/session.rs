@@ -14,7 +14,7 @@ use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor, Rgb};
 use anyhow::{Context as _, Result};
 use parking_lot::Mutex;
-use portable_pty::{native_pty_system, MasterPty, PtySize};
+use portable_pty::{native_pty_system, ChildKiller, MasterPty, PtySize};
 
 use super::colors::{color_rgb, is_default_background};
 use super::{next_session_title, SharedSnapshot};
@@ -195,7 +195,8 @@ pub struct TerminalSession {
     cols: u16,
     rows: u16,
     /// Keep the child process alive for the session lifetime.
-    _child: Box<dyn portable_pty::Child + Send + Sync>,
+    /// Mutex so the UI poll can `try_wait` without exclusive ownership.
+    child: Arc<Mutex<Box<dyn portable_pty::Child + Send + Sync>>>,
     _reader: Option<JoinHandle<()>>,
 }
 
@@ -314,7 +315,7 @@ impl TerminalSession {
             size_rows,
             cols,
             rows,
-            _child: child,
+            child: Arc::new(Mutex::new(child)),
             _reader: Some(reader_handle),
         })
     }
@@ -327,9 +328,24 @@ impl TerminalSession {
         self.snapshot.lock().cursor
     }
 
-    /// True after the PTY reader hits EOF (shell/`exit` closed the session).
+    /// True after the shell exits (`exit`, EOF on PTY, or child wait status).
+    ///
+    /// Windows ConPTY can delay reader EOF; polling `try_wait` closes the gap.
     pub fn has_exited(&self) -> bool {
-        self.snapshot.lock().exited
+        if self.snapshot.lock().exited {
+            return true;
+        }
+        let exited = matches!(self.child.lock().try_wait(), Ok(Some(_)));
+        if exited {
+            self.snapshot.lock().exited = true;
+        }
+        exited
+    }
+
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        let title = title.into();
+        self.title = title.clone();
+        self.snapshot.lock().title = title;
     }
 
     pub fn write_input(&mut self, bytes: &[u8]) {
@@ -372,6 +388,12 @@ impl TerminalSession {
             snap.cursor = cursor;
         }
         true
+    }
+}
+
+impl Drop for TerminalSession {
+    fn drop(&mut self) {
+        let _ = ChildKiller::kill(&mut **self.child.lock());
     }
 }
 

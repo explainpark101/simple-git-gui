@@ -159,6 +159,18 @@ impl TerminalDock {
         }
     }
 
+    pub fn rename_at(&mut self, index: usize, title: String) {
+        let Some(session) = self.sessions.get_mut(index) else {
+            return;
+        };
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        session.set_title(trimmed.to_string());
+        self.generation = self.generation.wrapping_add(1);
+    }
+
     pub fn write_input(&mut self, bytes: &[u8]) {
         if let Some(session) = self.active_session_mut() {
             session.write_input(bytes);

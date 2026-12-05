@@ -138,7 +138,7 @@ pub fn render(view: &AppView, cx: &mut Context<AppView>) -> impl IntoElement {
                     action_btn("toolbar-terminal", AssetIcon::SquareTerminal)
                         .outline()
                         .small()
-                        .label(t.terminal)
+                        .compact()
                         .tooltip(t.tip_toggle_terminal)
                         .selected(view.terminal.visible)
                         .on_click(cx.listener(|this, _, window, cx| {

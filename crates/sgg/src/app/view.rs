@@ -411,6 +411,10 @@ pub struct AppView {
     pub(super) terminal: TerminalDock,
     pub(super) terminal_focus: FocusHandle,
     pub(super) terminal_focused: bool,
+    /// Tab index being renamed (double-click); `None` when idle.
+    pub(super) terminal_rename_idx: Option<usize>,
+    pub(super) terminal_rename_input: Entity<InputState>,
+    _terminal_rename_sub: Option<Subscription>,
     terminal_poll_task: Option<Task<()>>,
     /// Narrow Changes list: letter status + action buttons only on row hover.
     pub(super) changes_list_compact: bool,
@@ -528,6 +532,8 @@ impl AppView {
             InputState::new(window, cx)
                 .placeholder(super::terminal_shell::custom_command_placeholder())
         });
+        let terminal_rename_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Terminal name"));
         // Code editor: line numbers + Ctrl/Cmd-F. soft_wrap(false) keeps the
         // gpui-base display_map on buffer lines only (visible-range paint), which
         // avoids wrap-map thrash on large files. Syntax stays plaintext — tree-sitter
@@ -778,6 +784,9 @@ impl AppView {
             terminal: TerminalDock::default(),
             terminal_focus: cx.focus_handle(),
             terminal_focused: false,
+            terminal_rename_idx: None,
+            terminal_rename_input,
+            _terminal_rename_sub: None,
             terminal_poll_task: None,
             changes_list_compact: false,
             changes_section_hide_labels: HashMap::new(),
@@ -806,6 +815,7 @@ impl AppView {
         view.wire_font_search_inputs(cx);
         view.ensure_system_fonts(cx);
         view.wire_commit_input(window, cx);
+        view.wire_terminal_rename_input(window, cx);
         view.wire_preview_blame(cx);
         view.wire_window_bounds(window, cx);
         view.sync_cursor_api_key_input(window, cx);
@@ -4497,6 +4507,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_rename_terminal_tab(cx);
         self.terminal.close_at(idx);
         if self.terminal.visible {
             self.focus_terminal(window, cx);
@@ -4507,6 +4518,7 @@ impl AppView {
     }
 
     pub(super) fn close_active_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_rename_terminal_tab(cx);
         self.terminal.close_active();
         if self.terminal.visible {
             self.focus_terminal(window, cx);
@@ -4514,6 +4526,67 @@ impl AppView {
             self.terminal_focused = false;
         }
         cx.notify();
+    }
+
+    pub(super) fn begin_rename_terminal_tab(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.terminal.sessions.get(idx) else {
+            return;
+        };
+        let title = session.title.clone();
+        self.terminal_rename_idx = Some(idx);
+        self.terminal_rename_input.update(cx, |input, cx| {
+            input.set_value(&title, window, cx);
+            input.select_all(window, cx);
+        });
+        window.focus(&self.terminal_rename_input.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    pub(super) fn commit_rename_terminal_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(idx) = self.terminal_rename_idx.take() else {
+            return;
+        };
+        let name = self.terminal_rename_input.read(cx).value().to_string();
+        self.terminal.rename_at(idx, name);
+        self.focus_terminal(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn cancel_rename_terminal_tab(&mut self, cx: &mut Context<Self>) {
+        if self.terminal_rename_idx.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn wire_terminal_rename_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.terminal_rename_input.clone();
+        self._terminal_rename_sub = Some(cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                match event {
+                    InputEvent::PressEnter { .. } => {
+                        this.commit_rename_terminal_tab(window, cx);
+                    }
+                    InputEvent::Blur => {
+                        // Blur after commit already cleared idx — only finish if still renaming.
+                        if this.terminal_rename_idx.is_some() {
+                            this.commit_rename_terminal_tab(window, cx);
+                        }
+                    }
+                    _ => {}
+                }
+            },
+        ));
     }
 
     pub(super) fn handle_terminal_key(
@@ -4545,15 +4618,22 @@ impl AppView {
                 let cont = this
                     .update(cx, |this, cx| {
                         let mut dirty_ui = false;
-                        // Shell `exit` / EOF → drop the tab (and hide dock if last).
+                        // Shell `exit` / child wait / PTY EOF → drop the tab
+                        // (and hide the bottom pane when none remain).
                         if !this.terminal.sessions.is_empty()
                             && (this.terminal.take_dirty()
                                 || this.terminal.sessions.iter().any(|s| s.has_exited()))
                         {
                             if this.terminal.reap_exited() {
                                 dirty_ui = true;
+                                if this.terminal_rename_idx.is_some_and(|i| {
+                                    i >= this.terminal.sessions.len()
+                                }) {
+                                    this.terminal_rename_idx = None;
+                                }
                                 if !this.terminal.visible {
                                     this.terminal_focused = false;
+                                    this.terminal_rename_idx = None;
                                 }
                             } else if this.terminal.visible {
                                 this.terminal.refresh_lines();

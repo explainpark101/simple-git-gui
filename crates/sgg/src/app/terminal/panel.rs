@@ -3,7 +3,8 @@
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::{ActiveTheme as _, Selectable as _};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _};
 use gpui_kit::*;
 
 use super::colors::{rgb_to_hsla, terminal_bg_hsla};
@@ -11,7 +12,7 @@ use super::session::{CaretShape, CursorState, DisplayLine, StyleRun};
 use super::TerminalDock;
 use crate::app::prefs::DEFAULT_TERMINAL_FONT_FALLBACKS;
 use crate::app::view::AppView;
-use crate::app::widgets::{action_btn, display_btn};
+use crate::app::widgets::{action_btn, display_btn, icon_btn};
 
 pub fn render(view: &AppView, cx: &mut Context<AppView>) -> AnyElement {
     let t = view.t();
@@ -21,6 +22,7 @@ pub fn render(view: &AppView, cx: &mut Context<AppView>) -> AnyElement {
     }
 
     let active = dock.active;
+    let rename_idx = view.terminal_rename_idx;
     let titles: Vec<(usize, String)> = dock
         .sessions
         .iter()
@@ -93,7 +95,8 @@ pub fn render(view: &AppView, cx: &mut Context<AppView>) -> AnyElement {
             view,
             &titles,
             active,
-            t.terminal,
+            rename_idx,
+            t.tip_toggle_terminal,
             t.tip_new_terminal,
             t.tip_close_terminal,
             t.tip_hide_terminal,
@@ -292,10 +295,11 @@ pub fn terminal_font(family_pref: &str) -> Font {
 }
 
 fn header(
-    _view: &AppView,
+    view: &AppView,
     titles: &[(usize, String)],
     active: usize,
-    label: &str,
+    rename_idx: Option<usize>,
+    tip_dock: &str,
     tip_new: &str,
     tip_close: &str,
     tip_hide: &str,
@@ -313,11 +317,8 @@ fn header(
         .border_b_1()
         .border_color(cx.theme().border)
         .child(
-            div()
-                .text_xs()
-                .font_semibold()
-                .text_color(cx.theme().muted_foreground)
-                .child(label.to_string()),
+            icon_btn("terminal-dock-icon", AssetIcon::SquareTerminal)
+                .tooltip(tip_dock),
         )
         .child(
             div()
@@ -331,21 +332,47 @@ fn header(
                 .children(titles.iter().map(|(i, title)| {
                     let idx = *i;
                     let selected = idx == active;
-                    display_btn(("term-tab", idx))
-                        .label(title.clone())
-                        .selected(selected)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.terminal.select(idx);
-                            this.focus_terminal(window, cx);
-                            cx.notify();
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Middle,
-                            cx.listener(move |this, _, window, cx| {
+                    let renaming = rename_idx == Some(idx);
+                    if renaming {
+                        div()
+                            .id(("term-tab-rename", idx))
+                            .w(px(140.))
+                            .min_w(px(80.))
+                            .max_w(px(220.))
+                            .child(
+                                Input::new(&view.terminal_rename_input)
+                                    .small()
+                                    .appearance(true),
+                            )
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
-                                this.close_terminal_tab(idx, window, cx);
-                            }),
-                        )
+                            })
+                            .into_any_element()
+                    } else {
+                        display_btn(("term-tab", idx))
+                            .label(title.clone())
+                            .selected(selected)
+                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                                if event.click_count() >= 2 {
+                                    this.begin_rename_terminal_tab(idx, window, cx);
+                                    return;
+                                }
+                                if this.terminal_rename_idx.is_some() {
+                                    this.commit_rename_terminal_tab(window, cx);
+                                }
+                                this.terminal.select(idx);
+                                this.focus_terminal(window, cx);
+                                cx.notify();
+                            }))
+                            .on_mouse_down(
+                                MouseButton::Middle,
+                                cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.close_terminal_tab(idx, window, cx);
+                                }),
+                            )
+                            .into_any_element()
+                    }
                 })),
         )
         .child(
