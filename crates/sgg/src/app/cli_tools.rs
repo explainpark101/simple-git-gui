@@ -419,11 +419,25 @@ fn detect_cursor_common_paths() -> Option<String> {
             #[cfg(windows)]
             {
                 candidates.push(home.join(".cursor").join("bin").join(format!("{name}.exe")));
+                candidates.push(home.join(".cursor").join("bin").join(format!("{name}.cmd")));
+                candidates.push(home.join(".cursor").join("bin").join(format!("{name}.ps1")));
             }
         }
     }
     if let Some(local) = dirs::data_local_dir() {
-        for name in ["agent.exe", "cursor-agent.exe", "agent", "cursor-agent"] {
+        // Official Windows install ships `agent.cmd` + `agent.ps1` (no bare
+        // `.exe` shim). GUI apps often lack `%LOCALAPPDATA%\cursor-agent` on
+        // PATH, so probe the install dir directly — including `.cmd`/`.ps1`.
+        for name in [
+            "agent.cmd",
+            "cursor-agent.cmd",
+            "agent.ps1",
+            "cursor-agent.ps1",
+            "agent.exe",
+            "cursor-agent.exe",
+            "agent",
+            "cursor-agent",
+        ] {
             candidates.push(local.join("cursor-agent").join(name));
         }
     }
@@ -1101,6 +1115,96 @@ fn powershell_exe() -> PathBuf {
         .unwrap_or_else(|| {
             PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
         })
+}
+
+/// Resolve a Cursor API key the same way as cursor-openai-compatible-server:
+/// process env → `~/.cursor/sdk/auth.json` → Cursor `auth.json` files.
+///
+/// GUI apps rarely inherit `CURSOR_API_KEY`; `agent login` / SDK mint still
+/// leaves a durable key under `~/.cursor/sdk/auth.json`.
+pub fn discover_cursor_api_key() -> Option<String> {
+    if let Ok(v) = std::env::var("CURSOR_API_KEY") {
+        if let Some(key) = clean_api_key(&v) {
+            return Some(key);
+        }
+    }
+    if let Some(key) = sdk_auth_api_key() {
+        return Some(key);
+    }
+    auth_json_api_key()
+}
+
+fn clean_api_key(raw: &str) -> Option<String> {
+    let key = raw.trim().trim_matches(|c| c == '\'' || c == '"');
+    if key.is_empty() {
+        return None;
+    }
+    let lower = key.to_ascii_lowercase();
+    if matches!(lower.as_str(), "your_api_key_here" | "changeme" | "todo") {
+        return None;
+    }
+    Some(key.to_string())
+}
+
+fn sdk_auth_path() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".cursor")
+        .join("sdk")
+        .join("auth.json")
+}
+
+fn sdk_auth_api_key() -> Option<String> {
+    let data = load_json_object(&sdk_auth_path())?;
+    if let Some(expires) = data.get("apiKeyExpiresAtMs").and_then(|v| v.as_f64()) {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as f64)
+            .unwrap_or(0.0);
+        if expires <= now_ms {
+            return None;
+        }
+    }
+    data.get("apiKey")
+        .and_then(|v| v.as_str())
+        .and_then(clean_api_key)
+}
+
+fn cursor_auth_json_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        paths.push(home.join(".cursor").join("auth.json"));
+        paths.push(home.join(".config").join("cursor").join("auth.json"));
+    }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        paths.insert(0, PathBuf::from(xdg).join("cursor").join("auth.json"));
+    }
+    #[cfg(windows)]
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        paths.insert(0, PathBuf::from(appdata).join("Cursor").join("auth.json"));
+    }
+    paths
+}
+
+fn auth_json_api_key() -> Option<String> {
+    for path in cursor_auth_json_paths() {
+        let Some(data) = load_json_object(&path) else {
+            continue;
+        };
+        for field in ["apiKey", "api_key", "CURSOR_API_KEY"] {
+            if let Some(key) = data.get(field).and_then(|v| v.as_str()).and_then(clean_api_key)
+            {
+                return Some(key);
+            }
+        }
+    }
+    None
+}
+
+fn load_json_object(path: &Path) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let text = fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.as_object().cloned()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -2107,10 +2107,11 @@ fn builtin_cli_card(
     let probing = view.cli_status_task.is_some() && status.is_none();
     let title = kind.label().to_string();
     let cursor_key = matches!(kind, CliToolKind::Cursor)
-        && view
+        && (view
             .commit_ai
             .provider_by_id(crate::app::ai_provider::BUILTIN_CURSOR_ID)
-            .is_some_and(|p| p.resolve_api_key().is_some());
+            .is_some_and(|p| p.resolve_api_key().is_some())
+            || crate::app::cli_tools::discover_cursor_api_key().is_some());
     let status_text = if probing {
         "…".into()
     } else {

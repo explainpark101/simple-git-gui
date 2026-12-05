@@ -58,11 +58,11 @@ impl AppView {
                     out
                 };
                 self.set_ok_status(msg);
-                self.reload(cx);
+                self.refresh_branches_after_op(cx);
             }
             Err(err) => {
                 self.set_error(err, cx);
-                self.reload(cx);
+                self.refresh_branches_after_op(cx);
             }
         }
     }
@@ -215,11 +215,11 @@ impl AppView {
                 } else {
                     out
                 });
-                self.reload(cx);
+                self.refresh_branches_after_op(cx);
             }
             Err(err) => {
                 self.set_error(err, cx);
-                self.reload(cx);
+                self.refresh_branches_after_op(cx);
             }
         }
     }

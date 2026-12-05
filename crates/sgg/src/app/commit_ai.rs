@@ -508,10 +508,14 @@ fn generate_cursor_with_bin(
     abort: Option<&AbortFlag>,
 ) -> Result<GeneratedCommitMessage> {
     check_aborted(abort)?;
-    // T3 V2 uses @cursor/sdk in-process; Rust can't load that. Auth matches T3
-    // (CURSOR_API_KEY / provider key). Invocation uses Cursor's documented
-    // headless CLI: `agent -p` with the key in the environment.
+    // T3 / cursor-server auth: provider key, CURSOR_API_KEY, or
+    // `~/.cursor/sdk/auth.json` (minted by `agent login`). Invoke via headless
+    // CLI: `agent -p --mode ask`.
     let workspace = repo.to_string_lossy();
+    let api_key = provider
+        .resolve_api_key()
+        .or_else(super::cli_tools::discover_cursor_api_key);
+
     let mut args = vec![
         "-p".to_string(),
         "--mode".into(),
@@ -522,6 +526,10 @@ fn generate_cursor_with_bin(
         "--output-format".into(),
         "text".into(),
     ];
+    if let Some(key) = api_key.as_deref() {
+        args.push("--api-key".into());
+        args.push(key.to_string());
+    }
     if !provider.model.trim().is_empty() {
         args.push("--model".into());
         args.push(provider.model.trim().to_string());
@@ -530,7 +538,7 @@ fn generate_cursor_with_bin(
     let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
 
     let mut env: Vec<(String, String)> = Vec::new();
-    if let Some(key) = provider.resolve_api_key() {
+    if let Some(key) = api_key.clone() {
         env.push(("CURSOR_API_KEY".into(), key));
     }
     let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();

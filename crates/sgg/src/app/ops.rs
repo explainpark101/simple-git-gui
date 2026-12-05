@@ -493,6 +493,43 @@ impl AppView {
         );
     }
 
+    /// After any branch-related mutation: `git fetch` then reload so the branch
+    /// list (remotes + ahead/behind) matches the remote. Soft-fails fetch so a
+    /// network blip still refreshes local refs. Deferred so `run_busy` can clear
+    /// `busy` before the network task starts.
+    pub(super) fn refresh_branches_after_op(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(40))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.busy.is_some() || this.network_task.is_some() {
+                    this.reload(cx);
+                    return;
+                }
+                let remote = this.selected_remote.clone();
+                let started = this.begin_network_task(
+                    BusyKind::Fetch,
+                    cx,
+                    move |root| {
+                        let repo = sgg_core::RepoState::open_nearest(&root)
+                            .map_err(|e| e.to_string())?;
+                        // Soft-fail: local branch list must still refresh.
+                        let _ = repo.fetch(Some(&remote));
+                        Ok(String::new())
+                    },
+                    move |this, _, cx| {
+                        this.reload(cx);
+                    },
+                );
+                if !started {
+                    this.reload(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn confirm_switch_branch(
         &mut self,
         name: String,
@@ -594,6 +631,7 @@ impl AppView {
             move |this, local, cx| {
                 this.error = None;
                 this.set_ok_status(format!("Checked out `{local}` ← {remote_ref_ok}"));
+                // checkout_remote_branch already ran `git fetch`; reload list.
                 this.reload(cx);
             },
         );
@@ -874,7 +912,7 @@ impl AppView {
             Ok(()) => {
                 self.close_branch_form(window, cx);
                 self.error = None;
-                self.reload(cx);
+                self.refresh_branches_after_op(cx);
             }
             Err(err) => self.set_error(err, cx),
         }
@@ -884,7 +922,7 @@ impl AppView {
         match self.with_repo(|repo| repo.switch_branch(&name)) {
             Ok(()) => {
                 self.error = None;
-                self.reload(cx);
+                self.refresh_branches_after_op(cx);
             }
             Err(err) => self.set_error(err, cx),
         }
@@ -901,7 +939,7 @@ impl AppView {
             Ok(()) => {
                 self.close_branch_form(window, cx);
                 self.error = None;
-                self.reload(cx);
+                self.refresh_branches_after_op(cx);
             }
             Err(err) => self.set_error(err, cx),
         }
@@ -911,7 +949,7 @@ impl AppView {
         match self.with_repo(|repo| repo.delete_branch(name)) {
             Ok(()) => {
                 self.error = None;
-                self.reload(cx);
+                self.refresh_branches_after_op(cx);
             }
             Err(err) => self.set_error(err, cx),
         }
